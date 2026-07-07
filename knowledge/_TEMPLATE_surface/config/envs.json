@@ -1,0 +1,12 @@
+{
+  "test": {
+    "baseUrl": "https://REPLACE-test.internal.example.com",
+    "credentials": { "userEnv": "OPS_TEST_USER", "passwordEnv": "OPS_TEST_PASSWORD" },
+    "timeoutMs": 15000
+  },
+  "staging": {
+    "baseUrl": "https://REPLACE-staging.internal.example.com",
+    "credentials": { "userEnv": "OPS_STAGING_USER", "passwordEnv": "OPS_STAGING_PASSWORD" },
+    "timeoutMs": 15000
+  }
+}

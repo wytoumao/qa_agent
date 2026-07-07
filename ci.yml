@@ -1,0 +1,48 @@
+# CI 骨架（GitHub Actions 格式）。放到 .github/workflows/ 下启用。
+# 保鲜=回归：nightly 回放；每周淘汰扫描。秘密从 CI Secrets 注入，绝不入库。
+name: qa-agent
+
+on:
+  schedule:
+    - cron: '0 18 * * *'   # 每天 UTC 18:00（≈北京次日 02:00）nightly 回放
+    - cron: '0 19 * * 0'   # 每周日淘汰扫描
+  workflow_dispatch:
+    inputs:
+      surface:
+        description: '被测端发版后手动触发：只回放某面（含依赖传播）'
+        required: false
+
+jobs:
+  replay:
+    if: github.event.schedule == '0 18 * * *' || github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version-file: '.nvmrc' }
+      - run: npm ci
+      # - run: npx playwright install --with-deps
+      - name: replay
+        env:
+          OPS_TEST_USER: ${{ secrets.OPS_TEST_USER }}
+          OPS_TEST_PASSWORD: ${{ secrets.OPS_TEST_PASSWORD }}
+        run: |
+          if [ -n "${{ github.event.inputs.surface }}" ]; then
+            node runner/index.js replay --surface "${{ github.event.inputs.surface }}"
+          else
+            node runner/index.js replay
+          fi
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: artifacts, path: artifacts/ }
+      # TODO: 失败 → IM 通知 + 自动开修复任务（design §9 失效自愈闭环）
+
+  sweep:
+    if: github.event.schedule == '0 19 * * 0'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version-file: '.nvmrc' }
+      - run: npm ci
+      - run: node runner/index.js sweep --report

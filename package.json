@@ -1,0 +1,17 @@
+{
+  "name": "qa-agent",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "可执行/可验证/可共享/可保鲜的测试知识资产库 —— Agent 的记忆库 = 团队的测试资产库",
+  "engines": { "node": ">=20" },
+  "bin": { "runner": "runner/index.js" },
+  "scripts": {
+    "gate": "node runner/index.js gate",
+    "replay": "node runner/index.js replay",
+    "flow": "node runner/index.js flow",
+    "sweep": "node runner/index.js sweep",
+    "status": "node runner/index.js status"
+  },
+  "dependencies": {}
+}

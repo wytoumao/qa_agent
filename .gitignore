@@ -1,0 +1,12 @@
+# 秘密与派生状态永不提交（铁律）
+.env
+.env.*
+!.env.example
+
+# 会话状态：含可冒充账号的 cookies，官方明确警告不得入库
+**/.auth/
+
+# 依赖与回放证据
+node_modules/
+artifacts/*
+!artifacts/.gitkeep
