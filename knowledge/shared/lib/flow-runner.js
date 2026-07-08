@@ -5,11 +5,16 @@ import { existsSync, mkdirSync, writeFileSync, readFileSync, readdirSync } from 
 import { join } from 'node:path';
 
 // 解析原子最后一行 JSON 输出。
-function parseAtomStdout(stdout) {
+export function parseAtomStdout(stdout) {
   const lines = stdout.trim().split('\n').filter(Boolean);
   const last = lines[lines.length - 1];
   try { return JSON.parse(last); } catch { return null; }
 }
+
+// 无人值守防挂死：stdin 直接关闭（脚本若等交互输入立即拿到 EOF），单步超时强杀。
+// 默认 5 分钟，可用 QA_ATOM_TIMEOUT_MS 环境变量调整（真实 UI flow 偏慢时调大）。
+export const ATOM_TIMEOUT_MS = Number(process.env.QA_ATOM_TIMEOUT_MS) || 300000;
+export const SPAWN_OPTS = { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], timeout: ATOM_TIMEOUT_MS };
 
 function nextRunId(artifactsDir) {
   if (!existsSync(artifactsDir)) mkdirSync(artifactsDir, { recursive: true });
@@ -55,14 +60,20 @@ export function runFlow(plan, opts = {}) {
     const cliArgs = [step.file, `--env=${env}`];
     for (const [k, v] of Object.entries(argObj)) cliArgs.push(`--${k}=${v}`);
 
-    const r = spawnSync('node', cliArgs, { encoding: 'utf8' });
+    const r = spawnSync('node', cliArgs, SPAWN_OPTS);
     const out = parseAtomStdout(r.stdout || '');
     if (r.stderr) process.stderr.write(r.stderr);
-    ctx[step.id] = out || { ok: false, _raw: (r.stdout || '').trim() };
+    ctx[step.id] = out || {
+      ok: false,
+      _raw: (r.stdout || '').trim(),
+      ...(r.signal ? { _killed: `超时(${ATOM_TIMEOUT_MS}ms)或被杀(${r.signal})` } : {}),
+    };
     ran.push(step.id);
-    console.log(`${r.status === 0 ? '✓' : '✗'} ${step.id}  ${JSON.stringify(ctx[step.id])}`);
+    // 步骤成功 = exit 0 且最后一行是 {ok:true}（契约④双保险：忘了 emit / 提前退出的脚本不算过）。
+    const stepOk = r.status === 0 && !!out && out.ok === true;
+    console.log(`${stepOk ? '✓' : '✗'} ${step.id}  ${JSON.stringify(ctx[step.id])}`);
 
-    if (r.status !== 0) { ok = false; break; }
+    if (!stepOk) { ok = false; break; }
     if (until && step.id === until) { stoppedAt = until; break; }
   }
 

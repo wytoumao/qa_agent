@@ -53,13 +53,14 @@ export async function regenerateSkill(face) {
   }
   atoms.sort((a, b) => a.meta.id.localeCompare(b.meta.id));
 
-  const rows = ['## 操作路由表', '', '| 操作 id | 调起命令 | provides（输出字段） | staleness 触发 |', '|---|---|---|---|'];
+  const rows = ['## 操作路由表', '', '| 操作 id | 调起命令 | provides（输出字段） | cost | staleness 触发 |', '|---|---|---|---|---|'];
   if (!atoms.length) {
-    rows.push('| _（暂无原子）_ | | | |');
+    rows.push('| _（暂无原子）_ | | | | |');
   } else {
     for (const { meta, file } of atoms) {
       const cmd = `node knowledge/${face}/scripts/${file} --env=<env> [...]`;
-      rows.push(`| \`${meta.id}\` | \`${cmd}\` | ${(meta.provides || []).join(', ') || '—'} | ${(meta.staleness || []).join(' / ') || '—'} |`);
+      const cost = meta.cost === 'costly' ? '💰 costly' : 'free';
+      rows.push(`| \`${meta.id}\` | \`${cmd}\` | ${(meta.provides || []).join(', ') || '—'} | ${cost} | ${(meta.staleness || []).join(' / ') || '—'} |`);
     }
   }
 

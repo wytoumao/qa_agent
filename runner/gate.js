@@ -13,13 +13,14 @@ import {
 } from './_util.js';
 import { deriveFaces } from './needs.js';
 import { regenerateSkill } from './skill.js';
-import { runFlow } from '../knowledge/shared/lib/flow-runner.js';
+import { runFlow, SPAWN_OPTS, parseAtomStdout } from '../knowledge/shared/lib/flow-runner.js';
 
 const ARTIFACTS = join(ROOT, 'artifacts');
 
 const SECRET_RE = /\b(password|passwd|secret|token|api[_-]?key|cookie|authorization)\b\s*[:=]\s*['"][^'"\s]{4,}/i;
-const ATOM_META = ['id', 'surface', 'kind', 'staleness', 'source', 'provides'];
+const ATOM_META = ['id', 'surface', 'kind', 'cost', 'staleness', 'source', 'provides'];
 const FLOW_META = ['id', 'kind', 'source'];
+const COSTS = ['free', 'costly'];
 
 const gitHead = () => {
   const r = spawnSync('git', ['-C', ROOT, 'rev-parse', '--short', 'HEAD'], { encoding: 'utf8' });
@@ -66,6 +67,7 @@ async function gateAtom(inboxFile, src, registry) {
   const meta = mod.meta || {};
   const missing = ATOM_META.filter((k) => meta[k] === undefined);
   if (missing.length) return rollback(`meta 缺字段: ${missing.join(', ')}`);
+  if (!COSTS.includes(meta.cost)) return rollback(`meta.cost 必须是 ${COSTS.join('|')}（costly=真金白银/不可逆/有配额，回归默认跳过）`);
 
   const { faces, unknownFiles } = deriveFaces(dest);
   if (unknownFiles.length) return rollback(`import 无法归入任一已知面: ${unknownFiles.map((f) => relative(KNOWLEDGE, f)).join(', ')}`);
@@ -76,15 +78,20 @@ async function gateAtom(inboxFile, src, registry) {
   if (sec) return rollback(sec);
 
   // 真跑：中段转换型原子（需上游数据的）用 meta.testArgs 提供代表性输入(fixture)。
+  // costly 原子的自动真跑只发生在 gate 当场（入库或修改后重验）；回归默认不再自动跑它。
+  if (meta.cost === 'costly') console.log(`  💰 ${meta.id} 是 costly 原子，gate 当场真跑一次（此后回归默认不再自动跑它）`);
   const testArgs = meta.testArgs || {};
   const cli = [dest, '--env=test', ...Object.entries(testArgs).map(([k, v]) => `--${k}=${v}`)];
-  const run = spawnSync('node', cli, { encoding: 'utf8' });
+  const run = spawnSync('node', cli, SPAWN_OPTS);
   if (run.status !== 0) return rollback(`真跑失败(exit ${run.status}): ${(run.stderr || run.stdout || '').trim().split('\n').pop()}`);
+  // 「exit 0 且断言过」的后半句：最后一行必须是 {ok:true}（契约④）——忘了 emit / 提前退出的脚本不算过。
+  const out = parseAtomStdout(run.stdout || '');
+  if (out?.ok !== true) return rollback(`真跑 exit 0 但最后一行不是 {ok:true}（契约④结构化输出+断言）: ${((run.stdout || '').trim().split('\n').pop() || '(无输出)').slice(0, 120)}`);
 
-  return { ok: true, id: meta.id, surface, kind: 'procedure', needs: faces, dest };
+  return { ok: true, id: meta.id, surface, kind: 'procedure', needs: faces, cost: meta.cost, dest };
 }
 
-async function gateFlow(inboxFile, src, idIndex) {
+async function gateFlow(inboxFile, src, idIndex, registry) {
   const dest = join(KNOWLEDGE, 'flows', basename(inboxFile));
   move(inboxFile, dest);
   const rollback = (reason) => { move(dest, inboxFile); return { ok: false, reason }; };
@@ -101,13 +108,18 @@ async function gateFlow(inboxFile, src, idIndex) {
     if (!idIndex.get(s.run)) return rollback(`步骤 ${s.id} 的原子 ${s.run} 不存在`);
     faces.add(s.run.split('.')[0]);
   }
+  // cost 从步骤原子推导（任一 costly → 整条 costly），与 needs 同为生成范式、不手写。
+  // fail-closed：registry 查不到 cost 的步骤按 costly 对待（宁可保守，不烧错钱）。
+  const nonFree = mod.steps.filter((s) => registry[s.run]?.cost !== 'free').map((s) => s.run);
+  const cost = nonFree.length ? 'costly' : 'free';
+  if (nonFree.length) console.log(`  💰 ${meta.id} 含 costly（或 cost 未知）步骤：${nonFree.join(', ')}——gate 当场整条真跑一次，此后回归默认跳过整条 flow`);
 
   // ④ 真跑一次：整条回放 exit 0
   const plan = mod.steps.map((s) => ({ ...s, file: idIndex.get(s.run) }));
   const res = runFlow(plan, { env: 'test', artifactsDir: ARTIFACTS });
   if (!res.ok) return rollback('flow 真跑失败（见上方步骤输出）');
 
-  return { ok: true, id: meta.id, surface: null, kind: 'flow', needs: [...faces].sort(), dest };
+  return { ok: true, id: meta.id, surface: null, kind: 'flow', needs: [...faces].sort(), cost, dest };
 }
 
 export async function gate(args) {
@@ -129,7 +141,7 @@ export async function gate(args) {
 
   const commit = (r) => {
     registry[r.id] = {
-      status: 'verified', kind: r.kind, surface: r.surface, needs: r.needs,
+      status: 'verified', kind: r.kind, surface: r.surface, needs: r.needs, cost: r.cost,
       verified_at: nowISO(), verified_commit: gitHead(), consecutive_failures: 0, last_used: null,
     };
     if (r.surface) touchedFaces.add(r.surface);
@@ -151,7 +163,7 @@ export async function gate(args) {
     const lint = nodeCheck(f);
     if (lint) { fail++; console.error(`✗ ${basename(f)}: 语法错误 — ${lint}`); continue; }
     const id = staticField(src, 'id');
-    const r = await gateFlow(f, src, idIndex);
+    const r = await gateFlow(f, src, idIndex, registry);
     if (r.ok) commit(r); else { fail++; console.error(`✗ ${id || basename(f)}: ${r.reason}`); }
   }
 

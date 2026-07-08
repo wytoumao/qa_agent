@@ -1,7 +1,8 @@
 # 测试 Agent 知识库设计方案（v2）
 
-> 目标：把现有的「提取 / 验证（Check）/ 加载」三步 Skill，演进为一套**可执行、可验证、可团队共享、可自动保鲜**的测试知识资产库。
+> 目标：把现有的「提取 / 验证（Check）/ 加载」三步 Skill，演进为一套**可执行、可验证、可团队共享、可保鲜**的测试知识资产库。
 > 日期：2026-07-07。v1 基于三轮架构讨论收敛；v2 同日增补：原子切分判据与首跑即提取（§5）、flow 步骤表与分步执行（§4.6）、needs 推导校验（§3.1/§6.2）、CLAUDE.md 全文（独立文件 `qa-agent-CLAUDE.md`，建库时置于仓库根）。主要外部依据见文末「来源」。
+> **v2.1（2026-07-08）**：回放触发从 nightly cron 改为**手动/事件触发**（否决定时跑：①无人值守撞环境问题产生假红噪音，无人在场处理；②链上等 costly 操作定时空转烧真钱——时间不是知识腐烂的原因，事件才是）；原子 meta 新增 **`cost` 分级**（free/costly，见 §4.1），`runner replay` = 手动一键全量回归、costly 默认跳过；失败阈值口径从「夜」改「次真跑」（§7.2）。
 
 ---
 
@@ -16,7 +17,7 @@
 | 全量加载触发 context rot | Chroma 实测 18 个模型：上下文越长准确率越低；「Lost in the Middle」：中段信息被系统性忽略 |
 | 流程知识天生短命 | 测试站改版即失效，且是静默失效，要到使用时才暴露 |
 
-对应的四个设计答案：**代码回归代码文件；写入过门禁；加载改渐进披露；流程知识配定期回放**。
+对应的四个设计答案：**代码回归代码文件；写入过门禁；加载改渐进披露；流程知识配可一键触发的回放（手动/事件，不定时）**。
 
 ---
 
@@ -24,7 +25,7 @@
 
 1. **代码即知识**：流程类知识必须可执行（脚本）、可组合（函数/依赖）、可验证（跑一下见死活），绝不以文本形态存进 JSON/markdown。
 2. **常驻最小化**：常驻上下文只放索引（对齐 Claude Code 官方 200 行 / 25KB 上限），细节按需读取（渐进披露）。
-3. **一切写入过门禁，一切在库定期回放**：记忆 CI 与回归测试是同一个东西。
+3. **一切写入过门禁，一切在库可一键回放**：回放=回归测试，同一个东西；触发是**手动/事件**（发版后、想验证时），不做定时跑——环境不稳的假红没人守着处理，costly 操作定时空转烧真钱（v2.1 决策，§7.1）。
 4. **修改即重验**：验证状态绑定 commit hash，任何改动（包括续写）自动作废原验证。
 5. **淘汰激进、删除保守**：归档（挪目录 + 出索引）不物理删除，git 永久可回溯，因此淘汰错误的代价近乎为零。
 6. **秘密与知识分离**：库里只有「凭据从哪个环境变量读」，永远没有凭据本身。
@@ -37,7 +38,7 @@
 | 类型 | 内容示例 | 存储形态 | 验证方式 | 失效检测 |
 |---|---|---|---|---|
 | **事实 facts** | 环境地址、账号语义、业务名词、参数含义 | markdown 小节（带 id 与元数据注释） | 可探针的就地验证（URL 可达等），否则标 `verify: manual` | 声明 `staleness` 事件，事件发生时复审 |
-| **流程 procedures** | 登录、重置设备、调用工具链 | 可执行 JS 脚本 + lib | **直接执行**（不需要子 Agent） | 定期回放，失败即 stale |
+| **流程 procedures** | 登录、重置设备、调用工具链 | 可执行 JS 脚本 + lib | **直接执行**（不需要子 Agent） | 手动/事件触发回放，失败即 stale |
 | **经验 gotchas** | 「重置后状态有 30s 缓存延迟」「XX 接口偶发 502，重试即可」 | markdown 小节，**必须挂靠到某个操作 id** | 无法自动验真，记 `seen` 观察计数 | 随所属操作一起复审；长期未再确认则归档 |
 
 > 干净子 Agent 验证只留给「无法直接执行」的知识（事实、指导类）；脚本类直接跑，更便宜且确定。
@@ -56,7 +57,7 @@
    「重置设备意味着什么」「测试账号的业务含义」这类事实跨面共享，放任何一个面下都会导致重复与不一致。domain 层基本只有 markdown，没有脚本。
 3. **跨面业务流程进 `flows/` 用例层**。
    「OPS 重置设备 → API 确认状态 → Web/APP 重新绑定」这类流程横跨多个面，它是**组合**，不是任何一个面的私产。耦合在这一层表达，而不是靠合并目录。
-   domain 与 flows 同为跨面层但**不合并**，理由是失效域：交互面敢把事实和脚本放同一个目录，是因为二者共享同一失效域（一次发版同时打翻两者）；而 domain（失效慢——业务语义变更才复审，永不自动删）与 flows（失效快——任何底层面发版都可能打翻，每夜真跑）节奏正相反，混进同一张索引就是把库里最稳的内容和最脆的内容混装。依赖图上二者也是两端而非一类：domain 在底部（被所有层引用的叶子），flows 在顶端（引用所有面的纯消费者）。
+   domain 与 flows 同为跨面层但**不合并**，理由是失效域：交互面敢把事实和脚本放同一个目录，是因为二者共享同一失效域（一次发版同时打翻两者）；而 domain（失效慢——业务语义变更才复审，永不自动删）与 flows（失效快——任何底层面发版都可能打翻，发版后/回归时真跑）节奏正相反，混进同一张索引就是把库里最稳的内容和最脆的内容混装。依赖图上二者也是两端而非一类：domain 在底部（被所有层引用的叶子），flows 在顶端（引用所有面的纯消费者）。
 
 耦合的机制化表达（不依赖目录结构）：
 
@@ -108,7 +109,7 @@ qa-agent/                          # 整个就是一个 git 仓库
 ├── .gitignore                     # .env* / **/.auth/ / node_modules / artifacts/
 ├── package.json + lock + .nvmrc   # 钉死运行时
 ├── bootstrap.sh                   # 新人一键初始化
-└── ci.yml                         # nightly 回放 + 每周淘汰扫描
+└── ci.yml                         # 手动触发（workflow_dispatch）一键回归；不配 cron（v2.1）
 ```
 
 每个交互面目录是**同一个模板**（SKILL.md / config / scripts / notes）。这个同构性是给提取器的最大帮助：总结时不发明结构，只往模板格子里填。
@@ -122,6 +123,8 @@ qa-agent/                          # 整个就是一个 git 仓库
 契约**五条**：**可命令行独立调起；自己解决前置条件；动作后必须回读断言；结构化输出 + 退出码；输出必须携带下游步骤要用的产物**。
 第五条是 v1 漏写、但组合链能否成立的关键：像「下载证书 → 签发 → 上传」这种数据管道，若原子只打印 `{ok:true}`，flow 无法把证书路径从上一步传到下一步；产物（文件路径、生成的 id、关键状态值）必须进 JSON 输出（见 §4.6 flow 如何消费）。
 
+> **成本分级 `cost`（v2.1 新增，meta 必填）**：`free` = 零边际成本、可随全量回归自动真跑（查询类、test 环境可重复的操作）；`costly` = 真金白银/不可逆/有外部配额（如真实上链发交易）→ `runner replay` 默认跳过（`--include-costly` 或 `--id` 显式点名才跑，且失败不自动重试），**自动真跑只发生在 gate 当场（入库或修改后重验，人在场）**，其余时间靠真实使用验证。flow 的 cost 不手写，由步骤原子推导（任一 costly → 整条 costly），与 needs 同为生成范式；runner 侧判定一律 **fail-closed**——cost 缺失/非法按 costly 对待，宁可跳过不烧错钱。
+
 > **数据前置 vs auth 前置**（落地时实测补充，回答「中段原子 D 要不要自己把 A→B→C 串起来」）：契约第 2 条「自解决前置」原指 **auth/会话** 前置（缺登录就自动登录），**不指数据前置，更不是要原子自己重跑上游**。「中段转换型原子」（如证书签名，输入是上游产出的证书）拿输入有两条路：**真实运行时**由 flow 的 `args(ctx)` 从上一步产物喂进来；**单独测试时**（gate/replay）由 `meta.testArgs` 给一个代表性 fixture。原子只做**自己这一步**再断言——**绝不为凑输入去重跑 A→B→C**（那样每个原子都退化成全流程，分解就白做了）。串联是 flow 的职责：`runner flow <id>` 才把 A→B→C→D→E 依次跑、逐步传 ctx；`node D.js`（或单独真跑 D）只跑 D + 它的 fixture。
 
 ```js
@@ -130,6 +133,7 @@ export const meta = {
   id: 'ops.reset-device',
   surface: 'ops',
   kind: 'procedure',
+  cost: 'free',                           // 真跑代价：free=随全量回归自动真跑；costly=真金白银/不可逆 → 回归默认跳过
   needs: ['ops', 'api'],                  // 面级依赖，gate 从 import 图自动推导写入（勿手改）
   needs_manual: [],                       // 仅填 import 看不见的依赖：CLI 子进程 / 数据前置 / 直连
   staleness: ['OPS 前端发版', '设备模块接口变更'],
@@ -290,8 +294,8 @@ runner flow reset-ios --dry-run            # 只打印将执行的步骤与依�
 
 | 类型 | 检查项 | 不通过的处理 |
 |---|---|---|
-| 流程脚本（原子） | ① lint/parse；② meta 完备（id/surface/kind/staleness/source/provides；`needs` 由 ③ 自动写入，不计入完备检查）；③ **needs 推导**：从 import 图算出面集合自动写入 `needs`；**仅当某 import 无法归入任一已知面 → 拒收**；needs_manual 声明了 import 已覆盖的面 → 告警；④ **真跑一次**（test 环境，exit 0 且断言过；中段原子用 `meta.testArgs` 注入代表性输入）；⑤ 秘密扫描：硬编码凭据即拒（只许 `process.env`），可加 host 白名单扫描兜底违纪直连；⑥ 通过后依 meta **自动重生成该面 SKILL.md 路由表**（登记 id / 调起命令 / provides，供未来编排发现）；⑦ 可选：连跑两次都过（防留脏状态） | 留 inbox，报错日志喂回提取器重试一轮，再失败等人工 |
-| flow（步骤表） | ① lint/parse；② meta 完备（id/kind/source；**显式免 surface/staleness**）；③ needs 由 `steps` 列出的原子所属面**推导**（非 import）；每个 `run` 的 id 必须存在，`args(ctx)` 引用的字段必须在上游原子的 `provides` 内，否则拒收（防跨会话写错字段名）；④ **真跑一次**：`runner flow <id>` 整条回放 exit 0 | 同上 |
+| 流程脚本（原子） | ① lint/parse；② meta 完备（id/surface/kind/**cost（取值须为 free\|costly）**/staleness/source/provides；`needs` 由 ③ 自动写入，不计入完备检查）；③ **needs 推导**：从 import 图算出面集合自动写入 `needs`；**仅当某 import 无法归入任一已知面 → 拒收**；needs_manual 声明了 import 已覆盖的面 → 告警；④ **真跑一次**（test 环境，exit 0 **且最后一行结构化输出为 `{ok:true}`**——这是「断言过」的机械定义，忘写 emit/提前退出的脚本不算过；中段原子用 `meta.testArgs` 注入代表性输入；costly 原子的自动真跑只发生在 gate 当场）；⑤ 秘密扫描：硬编码凭据即拒（只许 `process.env`），可加 host 白名单扫描兜底违纪直连；⑥ 通过后依 meta **自动重生成该面 SKILL.md 路由表**（登记 id / 调起命令 / provides / cost，供未来编排发现）；⑦ 可选：连跑两次都过（防留脏状态） | 留 inbox，报错日志喂回提取器重试一轮，再失败等人工 |
+| flow（步骤表） | ① lint/parse；② meta 完备（id/kind/source；**显式免 surface/staleness/cost**）；③ needs 由 `steps` 列出的原子所属面**推导**（非 import），cost 由步骤原子推导（任一 costly → costly）写入 registry；每个 `run` 的 id 必须存在，`args(ctx)` 引用的字段必须在上游原子的 `provides` 内，否则拒收（防跨会话写错字段名）；④ **真跑一次**：`runner flow <id>` 整条回放 exit 0 | 同上 |
 | 事实 | ① 格式与元数据完备；② 冲突检测：同 id 已存在且矛盾而未声明取代 → 拒回；声明取代则校验被取代条目存在；③ 可探针的就地验证，否则标 `verify: manual` 入库并在索引带未验证标记 | 拒回提取器补声明 |
 | 经验 | ① attach 指向存在的 id，孤儿拒收；② 带来源 session 与观察日期；③ 不验真，入库即 `seen: 1` | 拒回 |
 
@@ -302,7 +306,7 @@ runner flow reset-ios --dry-run            # 只打印将执行的步骤与依�
 | 命令 | 职责 |
 |---|---|
 | `runner gate <inbox/路径>` | 入库门禁；通过则移入正库 + 更新 registry + git commit |
-| `runner replay [--surface ops] [--id x] [--only stale]` | 回放流程与用例，按 `needs` 拓扑序；更新 verified_at 或 consecutive_failures |
+| `runner replay [--surface ops] [--id x] [--only-stale] [--include-costly]` | **手动一键全量回归**：回放流程与用例，按 `needs` 拓扑序；costly 条目默认跳过（`--include-costly` 强制、`--id` 显式点名放行）；更新 verified_at 或 consecutive_failures；结果落 `artifacts/replay-latest.json` |
 | `runner flow <id> [--until step] [--from step --run N] [--dry-run]` | 分步执行 flow（§4.6）：整条回放 / 跑到某步停 / 断点续跑 / 干跑；每步产物存 `artifacts/run-N.json` |
 | `runner sweep [--report]` | 淘汰扫描：按阈值 stale→archived、无引用→候选报告 |
 | `runner status` | 摘要：verified/stale 数量、最老的 verified_at、blocked 根因 |
@@ -313,21 +317,23 @@ runner flow reset-ios --dry-run            # 只打印将执行的步骤与依�
 
 ## 7. 自动化时机与淘汰阈值
 
-### 7.1 时机
+### 7.1 时机（v2.1：全部手动/事件触发，不配定时任务）
 
 | 时机 | 命令 | 目的 |
 |---|---|---|
-| 提取完成时（提取 Skill 最后一步，同步） | `runner gate inbox/` | 写入即验，垃圾不过夜 |
-| 每天凌晨（CI cron） | `runner replay` | 保鲜 = 回归，一次投入两份回报 |
-| **被测端发版后**（webhook 或手动） | `runner replay --surface X`（含依赖传播） | 最有价值的触发器：改版当天发现失效 |
-| Agent 用某条知识前，若 verified_at > 7 天 | `runner replay --id <id>` | 防「昨夜全绿、今早刚发版」 |
-| 每周（CI cron） | `runner sweep` | 淘汰归档 |
+| 提取完成时（提取 Skill 最后一步，同步） | `runner gate inbox/` | 写入即验，垃圾不过夜（costly 原子唯一的自动真跑就在这里） |
+| **被测端发版后**（webhook 或手动，人在场） | `runner replay --surface X`（含依赖传播） | 最有价值的触发器：改版当天发现失效，红了当场修 |
+| 想整体验证时（手动一键） | `runner replay` | 全量回归：free 原子+flow 全部真跑，costly 跳过并列出 |
+| Agent 用某条 **free** 知识前，若 verified_at > 7 天 | `runner replay --id <id>` | 防「上次验证已久远、其间早发过版」；costly 条目不做用前重放（用即是验） |
+| 需要清理台账时（手动，或 CI 里勾选） | `runner sweep` | 淘汰归档 |
+
+**为什么不做定时跑（nightly cron，v2.1 决策）**：①无人值守撞环境问题产生假红噪音，凌晨没人在场处理，告警疲劳会让报告失去信号价值；②costly 原子（真实上链发交易等）每夜空转烧真钱。第一性原理：**时间不是知识腐烂的原因，事件才是**——打翻原子的是「发版了」而不是「过了一夜」；发版事件可观测，事件触发在成本与信号上都优于时间轮询。定时跑本是「观测不到事件时的退化代理」，此处不需要。
 
 ### 7.2 阈值（默认值，可调）
 
-- 单次回放失败 → 原地重试 1 次（排除环境抖动），重试仍失败才计 1 次失败。
-- **连续 2 次回放失败 → stale 并通知**（回放默认每夜一次，故通常约 2 天；与 §6.1 状态机「×2」同口径）。
-- **stale 满 14 天未修 → archived**。
+- 单次回放失败 → 原地重试 1 次（排除环境抖动），重试仍失败才计 1 次失败；**costly 原子不自动重试**（失败即失败，不烧第二遍）。
+- **连续 2 次真跑失败 → stale 并通知**（v2.1 口径：计数单位是**次真跑**——无论手动回归、事件触发还是使用中失败，不再按「夜」计；与 §6.1 状态机「×2」同口径）。
+- **stale 满 14 天未修 → archived**（由手动 `sweep` 运行时评估）。
 - verified 但 **90 天无任何用例/任务引用 → 淘汰候选报告**（事实类只归档、永不自动删）。
 - 经验条目 **180 天 seen 无增长 → archived**。
 - 一切淘汰 = 挪 `archive/` + 出索引，不物理删除。
@@ -374,7 +380,7 @@ runner flow reset-ios --dry-run            # 只打印将执行的步骤与依�
 
 **第二步**：提取 Skill 改造为 diff 式输出 + 四问决策树；现有 JSON 倒进 inbox 逐批过门禁消化。
 
-**第三步**：接 CI（nightly replay + 周 sweep + IM 通知），补 `web/`、`app/` 面。
+**第三步**：接手动触发的 CI（workflow_dispatch 一键回归 + IM 通知；**不配 cron**），补 `web/`、`app/` 面。
 
 **第四步**：发版 webhook 触发回放；失效自动修复闭环。
 

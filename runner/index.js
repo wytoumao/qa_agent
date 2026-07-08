@@ -15,7 +15,7 @@ const fn = COMMANDS[cmd];
 if (!fn) {
   console.error('用法: runner <gate|replay|flow|sweep|status> [args]');
   console.error('  gate   [inbox/路径]                       入库门禁：真跑+秘密扫描+needs推导，过则入库');
-  console.error('  replay [--surface X] [--id x] [--only-stale]  按拓扑序回放保鲜');
+  console.error('  replay [--surface X] [--id x] [--only-stale] [--include-costly]  手动一键全量回归（costly 默认跳过；不配定时任务）');
   console.error('  flow   <id> [--until s] [--from s --run N] [--dry-run]  分步执行 flow');
   console.error('  sweep  [--report]                          淘汰扫描');
   console.error('  status                                     摘要');

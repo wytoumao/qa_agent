@@ -9,6 +9,7 @@ export const meta = {
   id: 'REPLACE.operation-name',        // <层>.[<模块>.]<名称>；面级两段即可
   surface: 'REPLACE',                  // 本面名
   kind: 'procedure',
+  cost: 'REPLACE',                     // 必选 free|costly（留 REPLACE 会被 gate 拒收，逼你二选一）：free=可随全量回归自动真跑；costly=真金白银/不可逆/有配额（如真实上链）→ 回归默认跳过，只在 gate 当场验+真实使用中验证。拿不准填 costly
   needs: [],                           // 勿手写：gate 从 import 图自动写入面集合
   needs_manual: [],                    // 仅填 import 看不见的依赖：CLI 子进程 / 数据前置 / 直连
   staleness: ['REPLACE 前端发版', 'REPLACE 接口变更'],

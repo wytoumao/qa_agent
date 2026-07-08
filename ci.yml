@@ -1,20 +1,22 @@
 # CI 骨架（GitHub Actions 格式）。放到 .github/workflows/ 下启用。
-# 保鲜=回归：nightly 回放；每周淘汰扫描。秘密从 CI Secrets 注入，绝不入库。
+# 只做手动触发（workflow_dispatch），不做定时跑（决策 2026-07-08）：
+#   ① 无人值守撞环境问题产生假红噪音，无人在场处理；② costly 原子（真实上链等）定时空转烧真钱。
+# 回归默认只跑 free 条目；costly 永不在 CI 里自动真跑（本地 --include-costly 是人的决定）。
 name: qa-agent
 
 on:
-  schedule:
-    - cron: '0 18 * * *'   # 每天 UTC 18:00（≈北京次日 02:00）nightly 回放
-    - cron: '0 19 * * 0'   # 每周日淘汰扫描
   workflow_dispatch:
     inputs:
       surface:
-        description: '被测端发版后手动触发：只回放某面（含依赖传播）'
+        description: '只回放某面（被测端发版后用；留空=全量回归）'
         required: false
+      sweep:
+        description: '同时跑淘汰扫描报告（true/false）'
+        required: false
+        default: 'false'
 
 jobs:
-  replay:
-    if: github.event.schedule == '0 18 * * *' || github.event_name == 'workflow_dispatch'
+  regress:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -22,7 +24,7 @@ jobs:
         with: { node-version-file: '.nvmrc' }
       - run: npm ci
       # - run: npx playwright install --with-deps
-      - name: replay
+      - name: replay（一键全量回归；costly 条目自动跳过）
         env:
           OPS_TEST_USER: ${{ secrets.OPS_TEST_USER }}
           OPS_TEST_PASSWORD: ${{ secrets.OPS_TEST_PASSWORD }}
@@ -38,7 +40,7 @@ jobs:
       # TODO: 失败 → IM 通知 + 自动开修复任务（design §9 失效自愈闭环）
 
   sweep:
-    if: github.event.schedule == '0 19 * * 0'
+    if: github.event.inputs.sweep == 'true'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4

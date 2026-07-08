@@ -26,7 +26,7 @@ description: 会话结束时把这次跑通的测试知识（事实/流程/经�
 > 切错是可恢复错误，不追求一次切对：太粗被真跑拦、重复被索引拦、切口不对在调试中暴露后重构。
 
 ## 第三步：产出物写进 inbox
-- 新原子：按 `knowledge/_TEMPLATE_surface/scripts/_TEMPLATE.atom.js` 填，放 `inbox/`。meta 的 `needs` 留空（gate 推导）。
+- 新原子：按 `knowledge/_TEMPLATE_surface/scripts/_TEMPLATE.atom.js` 填，放 `inbox/`。meta 的 `needs` 留空（gate 推导）；**`cost` 必填**（模板里是 `REPLACE` 占位，不改成合法值 gate 会拒收）——`free`=零边际成本可随回归自动真跑，`costly`=真金白银/不可逆/有配额（真实上链等）→ 回归默认跳过、只在 gate 当场验一次。拿不准就填 `costly`（宁可少跑，不烧错钱）。
 - 新 flow：按 `knowledge/flows/_TEMPLATE.flow.js` 填步骤表，`args(ctx)` 只引用上游 `provides` 字段。
 - 事实/经验：markdown 小节，经验必须 `attach`。
 - 涉及新面（如首次出现 db/toolchain）：先按 `_TEMPLATE_surface/` scaffold 该面目录。
